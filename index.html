@@ -63,6 +63,14 @@
     .stat-box { background: white; padding: 15px; border-radius: 12px; border: 1px solid #eee; text-align: center; display:flex; flex-direction:column; justify-content:center;}
     .stat-num { font-size: 22px; font-weight: 800; color: #2c3e50; margin-top: 5px; }
 
+    /* 💡 이용통계 기간 설정 바 스타일 */
+    .period-filter-card { background: #fff; border: 1px solid #e1e8ed; padding: 14px 16px; margin-bottom: 18px; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.03); }
+    .period-filter-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px; }
+    .period-filter-controls { display: flex; align-items: center; gap: 8px; }
+    .period-date-group { display: flex; align-items: center; gap: 6px; flex: 1; width: 100%; }
+    .period-date-group input[type="date"] { margin: 0; flex: 1; min-width: 0; padding: 9px 8px; font-size: 13px; }
+    .period-reset-btn { width: auto; white-space: nowrap; padding: 9px 14px; font-size: 13px; border-radius: 6px; border: none; font-weight: bold; cursor: pointer; transition: 0.2s; }
+
     .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); display: flex; justify-content: center; align-items: center; z-index: 1000; padding: 20px; box-sizing: border-box; overflow-y: auto;}
     .modal-content { background: white; padding: 20px; border-radius: 12px; width: 100%; max-width: 350px; margin: auto; }
 
@@ -94,6 +102,8 @@
       nav button.active { border-top: 3px solid #FFBB00; }
       .filter-bar { flex-wrap: wrap; }
       .header-update { font-size: 11px; }
+      .period-filter-controls { flex-direction: column; align-items: stretch; }
+      .period-reset-btn { width: 100%; }
     }
   </style>
 </head>
@@ -144,6 +154,10 @@
       
       const [showCompletedTodo, setShowCompletedTodo] = React.useState(false);
       const [showResolvedDamages, setShowResolvedDamages] = React.useState(false);
+
+      // 💡 이용통계 특정기간 설정용 상태 (비어있으면 전체 데이터 기반)
+      const [statsStart, setStatsStart] = React.useState('');
+      const [statsEnd, setStatsEnd] = React.useState('');
 
       const [form, setForm] = React.useState({ room: '언덕집', name: '', start: '', end: '', guests: 2, contact: '', memo: '', price: '' });
 
@@ -623,21 +637,44 @@
           : a.start.getTime() - b.start.getTime();
       });
 
-      const totalRes = activeData.length;
-      const totalGuests = activeData.reduce((acc, cur) => acc + (cur.guests || 2), 0);
-      const totalNights = activeData.filter(d => d.room === '앞집' || d.room === '뒷집').reduce((acc, cur) => acc + (cur.nights || 0), 0);
-      const totalRentals = activeData.filter(d => d.room === '언덕집').reduce((acc, cur) => acc + (cur.nights || 0), 0);
-      
-      const roomStats = { '앞집':0, '뒷집':0, '언덕집':0 };
-      let weekdayCount = 0; let weekendCount = 0;
-      const nightsStats = {};
+      // 💡 이용통계 데이터 계산 (기간 미설정 시 기존 전체 데이터 로직 100% 동일 적용)
+      const isStatsFiltered = Boolean(statsStart || statsEnd);
 
-      activeData.forEach(d => {
-        if(roomStats[d.room] !== undefined) roomStats[d.room]++;
-        const day = d.start.getDay();
-        if(day >= 1 && day <= 4) weekdayCount++; else weekendCount++;
-        nightsStats[d.nights] = (nightsStats[d.nights] || 0) + 1;
+      let minDate = new Date('2099-01-01');
+      let maxDate = new Date('2000-01-01');
+      validData.forEach(d => {
+        if (d.start < minDate) minDate = new Date(d.start);
+        if (d.end > maxDate) maxDate = new Date(d.end);
       });
+
+      let rangeStart = minDate;
+      let rangeExclusiveEnd = maxDate;
+
+      if (isStatsFiltered) {
+        let s = statsStart ? parseLocal(statsStart) : null;
+        let e = statsEnd ? parseLocal(statsEnd) : null;
+        if (s && e && s > e) {
+          const temp = s; s = e; e = temp;
+        }
+        if (s && e) {
+          rangeStart = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+          rangeExclusiveEnd = new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1);
+        } else if (s && !e) {
+          rangeStart = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+          if (maxDate > rangeStart && maxDate < new Date('2099-01-01')) {
+            rangeExclusiveEnd = new Date(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate());
+          } else {
+            rangeExclusiveEnd = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1);
+          }
+        } else if (!s && e) {
+          rangeExclusiveEnd = new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1);
+          if (minDate < rangeExclusiveEnd) {
+            rangeStart = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
+          } else {
+            rangeStart = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+          }
+        }
+      }
 
       const statsObj = {
         overall: {
@@ -650,66 +687,143 @@
         },
         monthly: {}
       };
-      
-      let minDate = new Date('2099-01-01');
-      let maxDate = new Date('2000-01-01');
 
       validData.forEach(d => {
-        if (d.start < minDate) minDate = new Date(d.start);
-        if (d.end > maxDate) maxDate = new Date(d.end);
+        if (!isStatsFiltered) {
+          const sYear = d.start.getFullYear();
+          const sMonth = String(d.start.getMonth()+1).padStart(2,'0');
+          const monthKey = `${sYear}-${sMonth}`;
 
-        const sYear = d.start.getFullYear();
-        const sMonth = String(d.start.getMonth()+1).padStart(2,'0');
-        const monthKey = `${sYear}-${sMonth}`;
-
-        if (!statsObj.monthly[monthKey]) {
-          statsObj.monthly[monthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
-        }
-
-        const rev = d.revenue || 0;
-        statsObj.overall.revenue += rev;
-        statsObj.overall.rooms[d.room].rev += rev;
-        statsObj.monthly[monthKey].revenue += rev;
-        statsObj.monthly[monthKey].rooms[d.room].rev += rev;
-
-        if (d.status !== '취소') {
-          let curr = new Date(d.start);
-          while(curr < d.end) {
-            const currKey = `${curr.getFullYear()}-${String(curr.getMonth()+1).padStart(2,'0')}`;
-            if (!statsObj.monthly[currKey]) {
-              statsObj.monthly[currKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
-            }
-            statsObj.overall.rooms[d.room].nights++;
-            statsObj.monthly[currKey].rooms[d.room].nights++;
-
-            const dw = curr.getDay();
-            if (dw >= 1 && dw <= 4) {
-              statsObj.overall.rooms[d.room].weekdayNights++;
-            } else {
-              statsObj.overall.rooms[d.room].weekendNights++;
-            }
-
-            curr.setDate(curr.getDate() + 1);
+          if (!statsObj.monthly[monthKey]) {
+            statsObj.monthly[monthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
           }
-          
-          if (d.todo?.task3_agency) {
-            const endMonthKey = `${d.end.getFullYear()}-${String(d.end.getMonth()+1).padStart(2,'0')}`;
-            if (!statsObj.monthly[endMonthKey]) {
-              statsObj.monthly[endMonthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+
+          const rev = d.revenue || 0;
+          statsObj.overall.revenue += rev;
+          statsObj.overall.rooms[d.room].rev += rev;
+          statsObj.monthly[monthKey].revenue += rev;
+          statsObj.monthly[monthKey].rooms[d.room].rev += rev;
+
+          if (d.status !== '취소') {
+            let curr = new Date(d.start);
+            while(curr < d.end) {
+              const currKey = `${curr.getFullYear()}-${String(curr.getMonth()+1).padStart(2,'0')}`;
+              if (!statsObj.monthly[currKey]) {
+                statsObj.monthly[currKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+              }
+              statsObj.overall.rooms[d.room].nights++;
+              statsObj.monthly[currKey].rooms[d.room].nights++;
+
+              const dw = curr.getDay();
+              if (dw >= 1 && dw <= 4) {
+                statsObj.overall.rooms[d.room].weekdayNights++;
+              } else {
+                statsObj.overall.rooms[d.room].weekendNights++;
+              }
+
+              curr.setDate(curr.getDate() + 1);
             }
-            statsObj.monthly[endMonthKey].agencyClean += 1;
+            
+            if (d.todo?.task3_agency && d.end) {
+              const endMonthKey = `${d.end.getFullYear()}-${String(d.end.getMonth()+1).padStart(2,'0')}`;
+              if (!statsObj.monthly[endMonthKey]) {
+                statsObj.monthly[endMonthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+              }
+              statsObj.monthly[endMonthKey].agencyClean += 1;
+            }
+          }
+        } else {
+          // 특정 기간 설정 시 해당 기간 내 데이터만 집계
+          const dStartNorm = new Date(d.start.getFullYear(), d.start.getMonth(), d.start.getDate());
+          const dEndNorm = d.end ? new Date(d.end.getFullYear(), d.end.getMonth(), d.end.getDate()) : new Date(dStartNorm.getFullYear(), dStartNorm.getMonth(), dStartNorm.getDate() + 1);
+
+          if (dStartNorm >= rangeStart && dStartNorm < rangeExclusiveEnd) {
+            const sYear = dStartNorm.getFullYear();
+            const sMonth = String(dStartNorm.getMonth()+1).padStart(2,'0');
+            const monthKey = `${sYear}-${sMonth}`;
+
+            if (!statsObj.monthly[monthKey]) {
+              statsObj.monthly[monthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+            }
+
+            const rev = d.revenue || 0;
+            statsObj.overall.revenue += rev;
+            statsObj.overall.rooms[d.room].rev += rev;
+            statsObj.monthly[monthKey].revenue += rev;
+            statsObj.monthly[monthKey].rooms[d.room].rev += rev;
+          }
+
+          if (d.status !== '취소') {
+            let curr = new Date(dStartNorm);
+            const effectiveEnd = dEndNorm > dStartNorm ? dEndNorm : new Date(dStartNorm.getFullYear(), dStartNorm.getMonth(), dStartNorm.getDate() + 1);
+            while(curr < effectiveEnd) {
+              if (curr >= rangeStart && curr < rangeExclusiveEnd) {
+                const currKey = `${curr.getFullYear()}-${String(curr.getMonth()+1).padStart(2,'0')}`;
+                if (!statsObj.monthly[currKey]) {
+                  statsObj.monthly[currKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+                }
+                statsObj.overall.rooms[d.room].nights++;
+                statsObj.monthly[currKey].rooms[d.room].nights++;
+
+                const dw = curr.getDay();
+                if (dw >= 1 && dw <= 4) {
+                  statsObj.overall.rooms[d.room].weekdayNights++;
+                } else {
+                  statsObj.overall.rooms[d.room].weekendNights++;
+                }
+              }
+              curr.setDate(curr.getDate() + 1);
+            }
+
+            if (d.todo?.task3_agency && d.end && dEndNorm >= rangeStart && dEndNorm < rangeExclusiveEnd) {
+              const endMonthKey = `${dEndNorm.getFullYear()}-${String(dEndNorm.getMonth()+1).padStart(2,'0')}`;
+              if (!statsObj.monthly[endMonthKey]) {
+                statsObj.monthly[endMonthKey] = { revenue:0, agencyClean:0, rooms: {'앞집': {rev:0, nights:0}, '뒷집': {rev:0, nights:0}, '언덕집': {rev:0, nights:0}} };
+              }
+              statsObj.monthly[endMonthKey].agencyClean += 1;
+            }
           }
         }
       });
 
-      const overallTotalDays = minDate < maxDate ? Math.max(1, Math.round((maxDate - minDate)/(1000*60*60*24))) : 1;
+      const periodActiveData = isStatsFiltered
+        ? activeData.filter(d => {
+            const dStartNorm = new Date(d.start.getFullYear(), d.start.getMonth(), d.start.getDate());
+            return dStartNorm >= rangeStart && dStartNorm < rangeExclusiveEnd;
+          })
+        : activeData;
+
+      const totalRes = periodActiveData.length;
+      const totalGuests = periodActiveData.reduce((acc, cur) => acc + (cur.guests || 2), 0);
+      const totalNights = isStatsFiltered
+        ? (statsObj.overall.rooms['앞집'].nights + statsObj.overall.rooms['뒷집'].nights)
+        : activeData.filter(d => d.room === '앞집' || d.room === '뒷집').reduce((acc, cur) => acc + (cur.nights || 0), 0);
+      const totalRentals = isStatsFiltered
+        ? statsObj.overall.rooms['언덕집'].nights
+        : activeData.filter(d => d.room === '언덕집').reduce((acc, cur) => acc + (cur.nights || 0), 0);
+      
+      const roomStats = { '앞집':0, '뒷집':0, '언덕집':0 };
+      let weekdayCount = 0; let weekendCount = 0;
+      const nightsStats = {};
+
+      periodActiveData.forEach(d => {
+        if(roomStats[d.room] !== undefined) roomStats[d.room]++;
+        const day = d.start.getDay();
+        if(day >= 1 && day <= 4) weekdayCount++; else weekendCount++;
+        nightsStats[d.nights] = (nightsStats[d.nights] || 0) + 1;
+      });
+
+      const calcStart = isStatsFiltered ? rangeStart : minDate;
+      const calcEnd = isStatsFiltered ? rangeExclusiveEnd : maxDate;
+
+      const overallTotalDays = calcStart < calcEnd ? Math.max(1, Math.round((calcEnd - calcStart)/(1000*60*60*24))) : 1;
 
       let overallWeekdayDays = 0;
       let overallWeekendDays = 0;
-      if (minDate < maxDate) {
-        let scanDate = new Date(minDate);
+      if (calcStart < calcEnd) {
+        let scanDate = new Date(calcStart);
         scanDate.setHours(0, 0, 0, 0);
-        let endLimit = new Date(maxDate);
+        let endLimit = new Date(calcEnd);
         endLimit.setHours(0, 0, 0, 0);
         while (scanDate < endLimit) {
           const dw = scanDate.getDay();
@@ -729,6 +843,9 @@
       const totalOccupiedWeekendNights = statsObj.overall.rooms['앞집'].weekendNights + statsObj.overall.rooms['뒷집'].weekendNights + statsObj.overall.rooms['언덕집'].weekendNights;
       const overallWeekdayRate = Math.round((totalOccupiedWeekdayNights / (overallWeekdayDays * 3)) * 100) || 0;
       const overallWeekendRate = Math.round((totalOccupiedWeekendNights / (overallWeekendDays * 3)) * 100) || 0;
+
+      const displayRangeEnd = new Date(rangeExclusiveEnd);
+      displayRangeEnd.setDate(displayRangeEnd.getDate() - 1);
 
       const getConflicts = () => {
         const issues = [];
@@ -1143,6 +1260,39 @@
 
             {activeTab === '이용통계' && (
               <div>
+                {/* 💡 특정기간 설정 필터 카드 */}
+                <div className="period-filter-card" style={{borderColor: isStatsFiltered ? '#FFBB00' : '#e1e8ed', borderWidth: isStatsFiltered ? '2px' : '1px'}}>
+                  <div className="period-filter-header">
+                    <strong style={{fontSize:'14px', color:'#2c3e50'}}>📅 조회 기간 설정</strong>
+                    <span className="badge" style={{
+                      margin: 0,
+                      background: isStatsFiltered ? '#FFBB00' : '#e9ecef',
+                      color: isStatsFiltered ? '#2c3e50' : '#495057'
+                    }}>
+                      {isStatsFiltered
+                        ? `${formatDate(rangeStart)} ~ ${formatDate(displayRangeEnd)} (${overallTotalDays}일간)`
+                        : '전체 기간 기준'}
+                    </span>
+                  </div>
+                  <div className="period-filter-controls">
+                    <div className="period-date-group">
+                      <input type="date" value={statsStart} onChange={e => setStatsStart(e.target.value)} />
+                      <span style={{color:'#888', fontWeight:'bold'}}>~</span>
+                      <input type="date" value={statsEnd} onChange={e => setStatsEnd(e.target.value)} />
+                    </div>
+                    <button
+                      className="period-reset-btn"
+                      style={{
+                        background: isStatsFiltered ? '#2c3e50' : '#e9ecef',
+                        color: isStatsFiltered ? '#fff' : '#888'
+                      }}
+                      onClick={() => { setStatsStart(''); setStatsEnd(''); }}
+                    >
+                      전체 기간 보기
+                    </button>
+                  </div>
+                </div>
+
                 <h3 style={{marginTop:0, marginBottom:'20px'}}>📊 종합 이용 통계 (확정 건 기준)</h3>
                 <div className="stats-grid" style={{marginTop:0}}>
                   <div className="stat-box"><div style={{fontSize:'13px', color:'#888', fontWeight:'bold'}}>총 예약</div><div className="stat-num">{totalRes}<span style={{fontSize:'16px'}}>건</span></div></div>
@@ -1154,7 +1304,7 @@
                 <h3 style={{marginTop:'30px', marginBottom:'15px', borderTop:'2px solid #eee', paddingTop:'20px'}}>📈 통합 재무 & 객실 가동률</h3>
                 <div className="stats-grid" style={{marginTop:0}}>
                   <div className="stat-box" style={{border:'2px solid #FFBB00'}}>
-                    <div style={{fontSize:'13px', color:'#555', fontWeight:'bold'}}>총 누적 매출</div>
+                    <div style={{fontSize:'13px', color:'#555', fontWeight:'bold'}}>{isStatsFiltered ? '선택 기간 매출' : '총 누적 매출'}</div>
                     <div className="stat-num" style={{color:'#d35400'}}>{formatMoney(statsObj.overall.revenue)}</div>
                     <div style={{fontSize:'12px', color:'#7f8c8d', marginTop:'8px'}}>
                       앞 {formatMoney(statsObj.overall.rooms['앞집'].rev)} <br/> 뒷 {formatMoney(statsObj.overall.rooms['뒷집'].rev)} <br/> 언덕 {formatMoney(statsObj.overall.rooms['언덕집'].rev)}
@@ -1162,7 +1312,7 @@
                   </div>
                   
                   <div className="stat-box" style={{border:'2px solid #2980b9'}}>
-                    <div style={{fontSize:'13px', color:'#555', fontWeight:'bold'}}>전체 누적 가동률</div>
+                    <div style={{fontSize:'13px', color:'#555', fontWeight:'bold'}}>{isStatsFiltered ? '선택 기간 가동률' : '전체 누적 가동률'}</div>
                     <div className="stat-num" style={{color:'#2980b9'}}>{overallOccupancyRate}%</div>
                     <div style={{fontSize:'12px', color:'#555', fontWeight:'bold', marginTop:'4px', marginBottom:'8px'}}>
                       평일 {overallWeekdayRate}% <span style={{color:'#ccc'}}>|</span> 주말 {overallWeekendRate}%
@@ -1185,15 +1335,28 @@
                 </div>
 
                 <h4 style={{color:'#2c3e50', borderBottom:'2px solid #2c3e50', paddingBottom:'5px', marginTop:'30px', marginBottom:'15px'}}>🗓️ 월별 상세 내역</h4>
-                {Object.keys(statsObj.monthly).sort().reverse().map(mKey => {
+                {Object.keys(statsObj.monthly).length > 0 ? Object.keys(statsObj.monthly).sort().reverse().map(mKey => {
                   const mData = statsObj.monthly[mKey];
                   const [y, m] = mKey.split('-');
-                  const daysInMonth = new Date(parseInt(y), parseInt(m), 0).getDate();
+                  const fullDaysInMonth = new Date(parseInt(y), parseInt(m), 0).getDate();
+                  let effectiveDaysInMonth = fullDaysInMonth;
+                  if (isStatsFiltered && rangeStart < rangeExclusiveEnd) {
+                    const mStart = new Date(parseInt(y), parseInt(m) - 1, 1);
+                    const mExclusiveEnd = new Date(parseInt(y), parseInt(m), 1);
+                    const effStart = rangeStart > mStart ? rangeStart : mStart;
+                    const effEnd = rangeExclusiveEnd < mExclusiveEnd ? rangeExclusiveEnd : mExclusiveEnd;
+                    effectiveDaysInMonth = Math.max(1, Math.round((effEnd - effStart) / (1000 * 60 * 60 * 24)));
+                  }
                   const agencyCost = (mData.agencyClean || 0) * 70000;
 
                   return (
                     <div key={mKey} className="card" style={{marginBottom:'15px'}}>
-                      <h4 style={{margin:'0 0 15px 0', color:'#2c3e50', fontSize:'17px'}}>{y}년 {parseInt(m)}월</h4>
+                      <h4 style={{margin:'0 0 15px 0', color:'#2c3e50', fontSize:'17px'}}>
+                        {y}년 {parseInt(m)}월
+                        {isStatsFiltered && effectiveDaysInMonth < fullDaysInMonth && (
+                          <span style={{fontSize:'12px', color:'#7f8c8d', fontWeight:'normal', marginLeft:'6px'}}>({effectiveDaysInMonth}일 기준)</span>
+                        )}
+                      </h4>
                       
                       <div style={{display:'flex', flexDirection:'column', gap:'10px'}}>
                         <div style={{background:'#f8f9fa', padding:'12px', borderRadius:'8px', borderLeft:'4px solid #FFBB00'}}>
@@ -1209,15 +1372,19 @@
                         <div style={{background:'#f8f9fa', padding:'12px', borderRadius:'8px', borderLeft:'4px solid #27ae60'}}>
                           <div style={{fontSize:'12px', color:'#777', marginBottom:'5px'}}>객실별 가동률</div>
                           <div style={{display:'flex', gap:'5px', flexWrap:'wrap'}}>
-                            <span className="badge bg-front">앞집 {Math.round((mData.rooms['앞집'].nights / daysInMonth) * 100) || 0}%</span>
-                            <span className="badge bg-back">뒷집 {Math.round((mData.rooms['뒷집'].nights / daysInMonth) * 100) || 0}%</span>
-                            <span className="badge bg-hill">언덕 {Math.round((mData.rooms['언덕집'].nights / daysInMonth) * 100) || 0}%</span>
+                            <span className="badge bg-front">앞집 {Math.round((mData.rooms['앞집'].nights / effectiveDaysInMonth) * 100) || 0}%</span>
+                            <span className="badge bg-back">뒷집 {Math.round((mData.rooms['뒷집'].nights / effectiveDaysInMonth) * 100) || 0}%</span>
+                            <span className="badge bg-hill">언덕 {Math.round((mData.rooms['언덕집'].nights / effectiveDaysInMonth) * 100) || 0}%</span>
                           </div>
                         </div>
                       </div>
                     </div>
                   );
-                })}
+                }) : (
+                  <div className="card" style={{textAlign:'center', padding:'30px 20px', color:'#888'}}>
+                    선택한 기간에 해당하는 예약 내역이 없습니다.
+                  </div>
+                )}
               </div>
             )}
 
@@ -1229,7 +1396,6 @@
                   <input type="text" placeholder="예약자 성함" value={form.name} onChange={e => setForm({...form, name: e.target.value})} />
                   <div style={{display:'flex', gap:'10px'}}><input type="date" value={form.start} onChange={e => setForm({...form, start: e.target.value})} /><input type="date" value={form.end} onChange={e => setForm({...form, end: e.target.value})} /></div>
                   <div style={{display:'flex', gap:'10px'}}><input type="number" placeholder="인원" value={form.guests} onChange={e => setForm({...form, guests: e.target.value})} /><input type="text" placeholder="연락처" value={form.contact} onChange={e => setForm({...form, contact: e.target.value})} /></div>
-                  {/* 💡 천 단위 쉼표 자동 입력 적용 */}
                   <input
                     type="text"
                     inputMode="numeric"
